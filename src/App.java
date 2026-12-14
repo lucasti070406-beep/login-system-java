@@ -19,6 +19,19 @@ public class App {
     private static final int iterations = 600_000;
     private static final String dummyHash = hash("dummy-password-not-a-real-account", new byte[16]);
 
+    private static final Map<String, Attempt> attempts = new HashMap<>();
+    private static final long WINDOW = 60_000;
+    record Attempt(long until, int count) {}
+    private static synchronized boolean allowAttempt(String key) {
+        long now = System.currentTimeMillis();
+        attempts.entrySet().removeIf(e -> e.getValue().until() <= now);
+        Attempt a = attempts.get(key);
+        if (a == null && attempts.size() >= 10000) return false;
+        if (a != null && a.count() >= 5) return false;
+        attempts.put(key, a == null ? new Attempt(now + WINDOW, 1) : new Attempt(a.until(), a.count() + 1));
+        return true;
+    }
+
     record Session(String email, String csrf, long expires) {}
 
     public static void main(String[] args) throws IOException {
@@ -90,6 +103,11 @@ public class App {
             String email = form.getOrDefault("email", "").strip().toLowerCase(Locale.ROOT);
             String password = form.getOrDefault("password", "");
             boolean validEmail = email.length() <= 254 && email.matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+");
+            String client = x.getRemoteAddress().getAddress().getHostAddress();
+            if (!allowAttempt(path + ":" + client)) {
+                x.getResponseHeaders().set("Retry-After", "60");
+                authPage(x, path.equals("/cadastro"), session, "Muitas tentativas. Aguarde um minuto.", false, 429); return;
+            }
             if (path.equals("/cadastro")) {
                 if (!validEmail || password.length() < 8 || password.length() > 128) {
                     authPage(x, true, session, "Informe um e-mail válido e uma senha de 8 a 128 caracteres.", false, 400); return;
